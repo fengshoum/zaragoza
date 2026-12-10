@@ -1,0 +1,72 @@
+name: Zaragoza appointment monitor
+
+on:
+  schedule:
+    # Every 15 minutes, offset from the top of the hour to reduce queue delays.
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+    inputs:
+      test_email:
+        description: "Send a Gmail test message instead of checking ICP+"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: zaragoza-appointment-monitor
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Set up Chrome
+        uses: browser-actions/setup-chrome@v1
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Send test email
+        if: ${{ inputs.test_email == true }}
+        env:
+          MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
+          MAIL_APP_PASSWORD: ${{ secrets.MAIL_APP_PASSWORD }}
+          NOTIFY_EMAIL: ${{ secrets.NOTIFY_EMAIL }}
+        run: python main.py --test-email
+
+      - name: Check appointment availability
+        if: ${{ inputs.test_email != true }}
+        env:
+          NIE_NUMBER: ${{ secrets.NIE_NUMBER }}
+          FULL_NAME: ${{ secrets.FULL_NAME }}
+          NATIONALITY_LABEL: ${{ secrets.NATIONALITY_LABEL }}
+          MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
+          MAIL_APP_PASSWORD: ${{ secrets.MAIL_APP_PASSWORD }}
+          NOTIFY_EMAIL: ${{ secrets.NOTIFY_EMAIL }}
+        run: python main.py
+
+      - name: Save alert state
+        if: ${{ always() && inputs.test_email != true }}
+        run: |
+          if ! git diff --quiet -- state.json; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add state.json
+            git commit -m "Update appointment monitor state"
+            git push
+          fi
